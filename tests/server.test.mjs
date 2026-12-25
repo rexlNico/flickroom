@@ -15,13 +15,19 @@ const start = async () => {
   }
   throw Error("Server did not start");
 };
+// The port is only free again once the process is gone.
+const stop = () => new Promise((r) => (server.once("exit", r), server.kill()));
 before(start);
 after(() => server.kill());
 
 const reel = (code, url = `https://scontent.cdninstagram.com/${code}.mp4`) => ({ code, url, poster: "", user: "a", caption: "é".repeat(300) });
 async function client(hello) {
   const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
-  const c = { ws, last: null, error: null, closed: false, send: (m) => ws.send(JSON.stringify(m)) };
+  const c = { ws, last: null, error: null, closed: false, sent: 0 };
+  c.send = (m) => {
+    if (m.t === "show" || m.t === "play") c.sent++;
+    ws.send(JSON.stringify(m));
+  };
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
     if (m.t === "state") c.last = m;
@@ -40,6 +46,12 @@ const until = async (check, what) => {
   }
   assert.fail(what);
 };
+// Each client hears of a change at its own time. After this, c.last includes everything the server
+// had handled before the call: a tap for an unknown Reel changes nothing, but it is acknowledged.
+const settled = async (c) => {
+  c.send({ t: "play", code: "NONE", on: true, ms: 0 });
+  await until(() => c.last?.ack === c.sent, "settled");
+};
 
 test("shares swipes and pauses, and survives reconnects and a restart", async () => {
   const a = await client({ t: "create", id: "a" });
@@ -50,7 +62,7 @@ test("shares swipes and pauses, and survives reconnects and a restart", async ()
   const b = await client({ t: "join", id: "b", room: room.toLowerCase(), make: false });
   await until(() => b.last?.reel?.code === "FIRST" && a.last.count === 2, "joined");
   b.send({ t: "show", reel: reel("SECOND"), ms: 0 });
-  await until(() => a.last.reel.code === "SECOND" && b.last.ack === 1, "swipe");
+  await until(() => a.last.reel?.code === "SECOND" && b.last.ack === 1, "swipe");
   b.send({ t: "play", code: "FIRST", on: false, ms: 5 });
   await until(() => b.last.ack === 2, "stale tap handled");
   assert.equal(b.last.playing, true);
@@ -58,17 +70,20 @@ test("shares swipes and pauses, and survives reconnects and a restart", async ()
   await until(() => !b.last.playing && b.last.ms === 4321, "pause");
   a.send({ t: "show", reel: reel("BAD", "https://example.com/x.mp4"), ms: 0 });
   await until(() => a.last.ack === 3, "bad link handled");
+  await settled(b);
   assert.equal(b.last.reel.code, "SECOND");
 
   const again = await client({ t: "join", id: "b", room, make: true });
+  await until(() => again.last, "rejoined");
   b.send({ t: "play", code: "SECOND", on: true, ms: 0 }); // The replaced connection has no say.
-  await until(() => b.closed && again.last?.reel.code === "SECOND", "takeover");
+  await until(() => b.closed && again.last.reel.code === "SECOND", "takeover");
+  await settled(again);
   assert.equal(again.last.count, 2);
   assert.equal(again.last.playing, false);
   again.ws.close();
   await until(() => a.last.count === 1, "leave");
 
-  server.kill();
+  await stop();
   await until(() => a.closed, "server stop");
   await start();
   const typed = await client({ t: "join", id: "x", room, make: false });
@@ -88,12 +103,13 @@ test("lists people and lets only the host scroll", async () => {
   assert.ok(!JSON.stringify(b.last).includes("h1"), "device ids stay on the server");
   b.send({ t: "lock", on: true });
   b.send({ t: "name", name: "Benny" });
-  await until(() => a.last.people[1].name === "Benny", "rename");
+  await until(() => a.last.people[1]?.name === "Benny", "rename");
   assert.equal(a.last.lock, false, "guests cannot change the rule");
   a.send({ t: "lock", on: true });
   await until(() => b.last.lock, "locked");
   b.send({ t: "show", reel: reel("SECOND"), ms: 0 });
   await until(() => b.last.ack === 1, "guest swipe answered");
+  await settled(a);
   assert.equal(a.last.reel.code, "FIRST");
   b.send({ t: "play", code: "FIRST", on: false, ms: 9 });
   await until(() => !a.last.playing, "guests may still pause");
@@ -105,7 +121,7 @@ test("lists people and lets only the host scroll", async () => {
   await until(() => b.last.reel.code === "FOURTH", "stand-in host can scroll");
   const back = await client({ t: "join", id: "h1", room, make: true, name: "Anna" });
   await until(() => back.last?.host && !b.last.host, "creator is host again");
-  server.kill();
+  await stop();
   await until(() => back.closed && b.closed, "server stop");
   await start();
   const b2 = await client({ t: "join", id: "g1", room, make: true, name: "Ben" });
