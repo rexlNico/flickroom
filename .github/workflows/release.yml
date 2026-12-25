@@ -137,7 +137,15 @@ jobs:
           export FLICKROOM_KEYSTORE="$RUNNER_TEMP/release.jks" NDK_HOME="$ANDROID_HOME/ndk/$NDK"
           trap 'rm -f "$FLICKROOM_KEYSTORE"' EXIT
           base64 -d <<< "$KEYSTORE_BASE64" > "$FLICKROOM_KEYSTORE"
-          node node_modules/@tauri-apps/cli/tauri.js android build --apk --target aarch64 x86_64 --config version.json
+          # Maven Central sometimes answers GitHub's shared runners with "429 Too Many Requests".
+          # What was already downloaded and compiled is kept for the next try.
+          set -o pipefail
+          for try in 1 2 3 4; do
+            if node node_modules/@tauri-apps/cli/tauri.js android build --apk --target aarch64 x86_64 --config version.json 2>&1 | tee "$RUNNER_TEMP/build.log"; then break; fi
+            if [ "$try" = 4 ] || ! grep -q "Received status code 429" "$RUNNER_TEMP/build.log"; then exit 1; fi
+            echo "::warning::Maven Central is limiting downloads, trying again in $try minute(s)"
+            sleep $((try * 60))
+          done
           cp src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk Flickroom-android.apk
           "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs Flickroom-android.apk
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
