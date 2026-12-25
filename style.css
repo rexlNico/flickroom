@@ -328,6 +328,7 @@ input::placeholder {
   padding: 0;
   list-style: none;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 #people li {
@@ -354,7 +355,14 @@ input::placeholder {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+#people em {
+  flex: none;
+  margin-left: -5px;
+  color: var(--muted);
+  font-style: normal;
+}
 #people b {
+  flex: none;
   margin-left: auto;
   padding: 3px 9px;
   border-radius: 9px;
@@ -385,6 +393,9 @@ input::placeholder {
 }
 #rule button:disabled:not([aria-pressed="true"]) {
   color: #747a74;
+}
+#invite {
+  background: #272a27;
 }
 .state {
   display: flex;
@@ -597,7 +608,7 @@ h1 {
     transform: rotate(var(--tilt)) translateY(-90px) scale(1.2);
   }
 }
-#update {
+.card {
   position: fixed;
   z-index: 2;
   left: 12px;
@@ -615,17 +626,18 @@ h1 {
   font-size: 14px;
   font-weight: 650;
 }
-#update span {
+.card span {
   flex: 1;
 }
-#update button {
+.card button {
   min-height: 42px;
 }
-#later {
+.plain {
   background: none;
   padding: 0 10px;
 }
-.web #update {
+.web .card,
+#invited:not([hidden]) + #update {
   visibility: hidden;
 }
 #shade {

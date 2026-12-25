@@ -15,16 +15,18 @@ To update it, copy `server/` to that folder and run `docker compose up -d --buil
 3. Choose **Sign in** in that menu to use your own feed. Without it you get Instagram's logged-out Reels.
 4. One person chooses **Start a room**. The others type the 6-character code.
 
-Swipe up for your next Reel, swipe down to go back, tap to pause for everyone, double tap to like. On a computer use the wheel, arrow keys and Space, and point at the speaker icon at the top for the volume. Everyone rejoins by themselves after a dropout or when reopening the app.
+Swipe up for your next Reel, swipe down to go back, tap to pause for everyone, double tap to like. On a computer use the wheel, arrow keys and Space, and point at the speaker icon at the top for the volume. Everyone rejoins by themselves after a dropout. Closing the app leaves the room.
 
 ## How it works
 
 - **Feed:** Instagram's website runs in a separate hidden view, which is shown only for sign-in. A script there reads the Reels that Instagram sends to the page and moves the page on so it loads more. Passwords and cookies stay in that view. This is not an official Instagram API, so an Instagram change can break it, and automated use may conflict with Instagram's terms. Use a test account if that matters to you.
 - **Player:** Flickroom plays the video files in its own full-screen player and preloads the next one.
-- **Room:** The server keeps rooms in memory and sends each change to everyone. Apps ping it every 1.5 seconds and use the reply to match clocks. If the server restarts, the apps recreate the room. Empty rooms are removed after 12 hours. Anyone with the code can join.
+- **Room:** The server keeps rooms in memory and sends each change to everyone. Apps ping it every 1.5 seconds and use the reply to match clocks. If the server restarts, the apps recreate the room. A room is removed when the last person leaves or closes the app. If their connection just ends, it stays for 2 minutes. That includes swiping the app away on Android, which gives the app no time to say goodbye. Anyone with the code can join.
 - **Shared with the room:** the Reel's code, video link, thumbnail link, author, profile picture link, caption, like and comment counts, and playback position. The server does not pass on whether you liked it. Links are accepted only from Instagram's media servers. The links work without an account until they expire.
 
 - **Likes and comments:** likes use the same operation as the heart on Instagram's website. Comments are read with your login. Writing one opens Instagram's own page.
+- **Invites:** **Invite on Instagram** opens Messages and fills the invite into the chat you choose. You send it. Tapping an invite in Flickroom's Messages joins the room. Elsewhere it opens a page on the server with the code and, on Android, a button that opens the app.
+- **Names:** signed in, the others see your Instagram username. Otherwise you can set a name.
 - **Send:** opens Instagram's own share sheet, so Instagram sends the message.
 - **Messages:** shows Instagram's own messages. Tapping a Reel there plays it for the room. The app recognises it from the message's link, so an Instagram change can break this.
 - **Host:** the person who created the room. Under **Who can scroll** they choose everyone or only the host, and the server enforces it. While they are away, the person who has been there longest stands in.

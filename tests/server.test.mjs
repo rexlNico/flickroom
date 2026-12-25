@@ -130,6 +130,35 @@ test("lists people and lets only the host scroll", async () => {
   await until(() => a2.last?.host && b2.last.lock && !b2.last.host, "creator restores the rule");
 });
 
+test("removes a room when the last person leaves", async () => {
+  const a = await client({ t: "create", id: "e1", name: "Anna" });
+  await until(() => a.last, "created");
+  const room = a.last.room;
+  const b = await client({ t: "join", id: "e2", room, make: false, name: "Ben" });
+  await until(() => a.last.count === 2 && b.last, "joined");
+  a.send({ t: "leave" });
+  await until(() => a.closed && b.last.count === 1 && b.last.host, "others stay");
+  b.send({ t: "leave" });
+  await until(() => b.closed, "last one leaves");
+  const late = await client({ t: "join", id: "e3", room, make: false, name: "Cem" });
+  await until(() => late.error || late.last, "answer");
+  assert.match(late.error ?? "joined", /no room/);
+  // A lost connection keeps the room for a moment.
+  const c = await client({ t: "create", id: "e4", name: "Dora" });
+  await until(() => c.last, "created again");
+  c.ws.close();
+  await until(() => c.closed, "connection gone");
+  const back = await client({ t: "join", id: "e5", room: c.last.room, make: false, name: "Emil" });
+  await until(() => back.last, "room still there");
+});
+
+test("shows an invite page only for real codes", async () => {
+  const page = await fetch(`http://127.0.0.1:${PORT}/j/fhb98s`);
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /FHB 98S/);
+  assert.equal((await fetch(`http://127.0.0.1:${PORT}/j/%3Cscript%3E`)).status, 404);
+});
+
 test("refuses other websites and junk", async () => {
   const key = { connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==", origin: "https://example.com" };
   const { request } = await import("node:http");

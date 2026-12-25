@@ -30,6 +30,7 @@ pub struct Request {
     busy: bool,
     sheet: String,
     pick: String,
+    draft: String,
     play: bool,
     cmd: Value,
     open: String,
@@ -109,7 +110,7 @@ impl Panel {
             ensure!(allowed(&url), "Not an Instagram page");
             view.navigate(url)?;
         }
-        let ask = json!({"show": req.show, "more": req.more, "sheet": req.sheet, "cmd": req.cmd, "pick": req.pick, "play": req.play});
+        let ask = json!({"show": req.show, "more": req.more, "sheet": req.sheet, "cmd": req.cmd, "pick": req.pick, "play": req.play, "draft": req.draft});
         let (tx, rx) = oneshot::channel();
         let tx = std::sync::Mutex::new(Some(tx));
         view.eval_with_callback(

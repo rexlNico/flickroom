@@ -118,6 +118,19 @@
     const m = window.require(name);
     return m?.default ?? m;
   };
+  const viewerName = () => {
+    for (const viewer of [
+      () => module("PolarisConfig").getViewerData_DO_NOT_USE(),
+      () => module("PolarisViewer").data,
+    ])
+      try {
+        const name = text(viewer()?.username, 40);
+        if (name) return name;
+      } catch {
+        // Instagram's scripts are still loading, or it renamed this part.
+      }
+    return "";
+  };
   const like = ({ code, on }) =>
     new Promise((resolve, reject) => {
       const input = { media_id: toId(code), container_module: "clips_viewer_clips_tab" };
@@ -294,6 +307,119 @@
       if (found.size > 1) return;
     }
   };
+  /** The room code when the finger is on an invite link. Instagram wraps links in its own redirect. */
+  let invited = "";
+  const inviteIn = (address) => {
+    let url;
+    try {
+      url = new URL(address);
+      if (/^lm?\.instagram\.com$/.test(url.host)) url = new URL(url.searchParams.get("u"));
+    } catch {
+      return;
+    }
+    if (url.host !== "flickroom.rexlnico.de" || !/^https?:$/.test(url.protocol) || url.username) return;
+    return url.pathname.match(/^\/j\/([2-9A-HJ-NP-Z]{6})\/?$/i)?.[1].toUpperCase();
+  };
+  const inviteUnder = (target) => {
+    if (target.closest('[contenteditable="true"], textarea, input')) return;
+    const link = target.closest("a[href]");
+    if (link) return inviteIn(link.href);
+    // Without a link, only the words of an open chat count, not a preview in the list of chats.
+    if (!location.pathname.startsWith("/direct/t/") || target.textContent.length >= 400) return;
+    if (!Array.from(target.childNodes).some((n) => n.nodeType === Node.TEXT_NODE && n.data.trim())) return;
+    for (let n = target, up = 0; n && up < 4; n = n.parentElement, up++)
+      if (getComputedStyle(n).textOverflow === "ellipsis") return;
+    for (const word of target.textContent.split(/\s+/)) {
+      const address = word.replace(/^[("'<]+|[)"'>.,!?;:]+$/g, "");
+      const code = inviteIn(/^https?:/i.test(address) ? address : "https://" + address);
+      if (code) return code;
+    }
+  };
+  addEventListener(
+    "click",
+    (e) => {
+      if (!e.isTrusted || !shown || !(e.target instanceof Element)) return;
+      const code = inviteUnder(e.target);
+      if (!code) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      invited = code;
+    },
+    true,
+  );
+
+  /* Writes the invite into the chat the viewer opens. Sending it stays their decision. */
+  let drafted = "";
+  let writing = 0;
+  let hint;
+  const written = (box) => (box.value ?? box.textContent).replace(/\s/g, " ");
+  /** Adds the words after anything the viewer typed, the way the browser would for a keyboard. */
+  const write = (box, words) => {
+    box.focus();
+    if (box.value === undefined) {
+      const texts = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+      let last = null;
+      while (texts.nextNode()) last = texts.currentNode;
+      if (last) getSelection().collapse(last, last.length);
+    } else box.setSelectionRange(box.value.length, box.value.length);
+    const data = (/\S$/.test(written(box)) ? " " : "") + words;
+    // execCommand skips this event in Chromium, but Instagram's editor listens for it.
+    const event = new InputEvent("beforeinput", {
+      inputType: "insertText",
+      data,
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+    });
+    if (box.dispatchEvent(event)) document.execCommand("insertText", false, data);
+  };
+  const draft = (words) => {
+    if (!words) {
+      drafted = "";
+      clearInterval(writing);
+      writing = 0;
+      hint?.remove();
+      return false;
+    }
+    if (drafted === words) return true;
+    if (!location.pathname.startsWith("/direct/")) {
+      hint?.remove();
+      return false;
+    }
+    hint ??= Object.assign(document.createElement("div"), { className: "flick-hint" });
+    hint.textContent = "Choose a chat. Your invite will be filled in.";
+    if (!hint.isConnected) document.body?.append(hint);
+    if (writing || !location.pathname.startsWith("/direct/t/")) return false;
+    const box = Array.from(document.querySelectorAll('[contenteditable="true"][role="textbox"], textarea')).findLast(
+      (n) => n.getBoundingClientRect().height > 0,
+    );
+    if (!box) return false;
+    const before = written(box);
+    if (before.includes(words)) {
+      drafted = words;
+      hint.remove();
+      return true;
+    }
+    write(box, words);
+    // The editor may redraw late or drop the text. Only a box that stays unchanged is filled again.
+    const path = location.pathname;
+    const at = performance.now();
+    const stop = () => {
+      clearInterval(writing);
+      writing = 0;
+    };
+    writing = setInterval(() => {
+      const age = performance.now() - at;
+      if (!box.isConnected || location.pathname !== path) stop();
+      else if (age > 250 && written(box) !== before) {
+        stop();
+        drafted = words;
+        hint.remove();
+      } else if (age > 2000) stop();
+    }, 100);
+    return false;
+  };
+
   addEventListener(
     "click",
     (e) => {
@@ -335,6 +461,7 @@
       style = new CSSStyleSheet();
       style.replaceSync(`
         [data-flick-nav] { display: none !important; }
+        .flick-hint { position: fixed; z-index: 2147483647; left: 50%; bottom: 18px; transform: translateX(-50%); width: max-content; max-width: 88vw; padding: 11px 17px; border-radius: 16px; background: #befb69; color: #141b0c; font: 700 14px system-ui, sans-serif; text-align: center; pointer-events: none; }
         html[data-flick-sheet], html[data-flick-sheet] body { background: #000 !important; }
         html[data-flick-sheet] body * { visibility: hidden; }
         html[data-flick-sheet] [data-flick-menu], html[data-flick-sheet] [data-flick-menu] * { visibility: visible; }`);
@@ -384,22 +511,21 @@
       } else lastPath = now;
       const chosen = tapped;
       tapped = "";
+      const invite = invited;
+      invited = "";
+      const filled = draft(shown ? req.draft : "");
       tidy();
       if (req.more && !shown && !sheet && onReels()) advance();
-      let me = "";
-      try {
-        me = text(module("PolarisConfig").getViewer?.()?.username, 40);
-      } catch {
-        // Instagram's scripts are still loading.
-      }
       return {
         reels: fresh.splice(0, 20),
         done: done.splice(0),
         sheet: sharing,
         tapped: chosen,
+        invite,
+        drafted: filled,
         pick: pick(req.pick),
         deep: /^\/direct\/(?!inbox\/?$)./.test(now) || /^\/(p|reels?)\//.test(now),
-        me,
+        me: viewerName(),
         signedIn: signedIn(),
         place: onReels() ? "reels" : location.pathname.startsWith("/accounts/") ? "login" : "other",
         ready: document.readyState === "complete",

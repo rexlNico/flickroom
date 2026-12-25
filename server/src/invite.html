@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Join a Flickroom</title>
+    <meta property="og:title" content="Watch Reels with me on Flickroom" />
+    <meta property="og:description" content="Room {{CODE}}" />
+    <style>
+      :root {
+        color-scheme: dark;
+        font: 16px/1.5 system-ui, sans-serif;
+        background: #101210;
+        color: #fff;
+      }
+      body {
+        margin: 0 auto;
+        max-width: 340px;
+        padding: 14vh 24px 40px;
+        text-align: center;
+      }
+      h1 {
+        font-size: 24px;
+        line-height: 1.25;
+        margin: 0;
+      }
+      .code {
+        margin: 24px 0;
+        padding: 16px 0;
+        border-radius: 16px;
+        background: #000;
+        font-size: 30px;
+        font-weight: 800;
+        letter-spacing: 2px;
+      }
+      a {
+        display: block;
+        padding: 14px;
+        border-radius: 15px;
+        background: #272a27;
+        color: inherit;
+        font-weight: 700;
+        text-decoration: none;
+        margin-top: 10px;
+      }
+      a.main {
+        background: #befb69;
+        color: #141b0c;
+      }
+      p {
+        color: #a9aea8;
+        font-size: 14px;
+        margin-top: 22px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>You’re invited to watch Reels together</h1>
+    <div class="code">{{SPACED}}</div>
+    <a class="main" href="intent://join/{{CODE}}#Intent;scheme=flickroom;package=app.flickroom.watch;S.browser_fallback_url=https%3A%2F%2Fgithub.com%2FrexlNico%2Fflickroom%2Freleases%2Flatest;end">Open in Flickroom on Android</a>
+    <a href="https://github.com/rexlNico/flickroom/releases/latest">Get Flickroom</a>
+    <p>On a computer, open Flickroom and type the code into the room menu.</p>
+  </body>
+</html>

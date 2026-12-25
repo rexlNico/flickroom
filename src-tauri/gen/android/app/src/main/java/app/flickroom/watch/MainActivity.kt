@@ -1,5 +1,6 @@
 package app.flickroom.watch
 
+import android.content.Intent
 import android.graphics.Color
 import android.net.ConnectivityManager
 import android.net.Network
@@ -67,11 +68,26 @@ class MainActivity : TauriActivity() {
         }
       }
     })
+    // Recents starts the app with its old link again, for example after a restart of the phone.
+    if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) invited(intent)
     getSystemService(ConnectivityManager::class.java).let {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) it.registerDefaultNetworkCallback(network)
     }
   }
 
+  // The page asks before joining, because any website could open such a link.
+  private fun invited(intent: Intent?, tries: Int = 40) {
+    val code = intent?.data?.takeIf { it.scheme == "flickroom" && it.host == "join" }?.pathSegments?.singleOrNull() ?: return
+    // Room codes never contain 0, 1, I or O.
+    if (!code.matches(Regex("[2-9A-HJ-NP-Za-hj-np-z]{6}")) || tries == 0) return
+    app?.evaluateJavascript("window.flickInvite ? window.flickInvite('$code') : false") {
+      if (it != "true") window.decorView.postDelayed({ invited(intent, tries - 1) }, 400)
+    } ?: window.decorView.postDelayed({ invited(intent, tries - 1) }, 400)
+  }
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    invited(intent)
+  }
   override fun onPause() { instagram?.pause(); super.onPause() }
   override fun onResume() { super.onResume(); instagram?.resume(); updater?.resume() }
   override fun onDestroy() {

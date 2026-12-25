@@ -37,6 +37,8 @@ type Source = {
   done: Done[];
   sheet?: "finding" | "elsewhere" | "opening" | "open" | "closed" | "failed";
   me: string;
+  invite?: string;
+  drafted?: boolean;
   tapped?: string;
   pick?: { state: "opening" | "elsewhere" | "ready"; reel?: Reel };
   deep?: boolean;
@@ -78,9 +80,11 @@ let queue: Reel[] = []; // This viewer's own feed, not watched yet.
 let history: Reel[] = [];
 let pos = -1;
 let clock = { playing: true, ms: 0, at: performance.now() };
-let sound = store.get("sound") !== "off";
+// Phones have volume buttons, so only computers can mute and change the volume here.
+const desktopVolume = isTauri() && !/Android/.test(navigator.userAgent);
 const savedVolume = Number(store.get("volume") ?? 100);
 let volume = savedVolume >= 1 && savedVolume <= 100 ? savedVolume : 100; // Computers only. Phones have buttons.
+let sound = !desktopVolume || store.get("sound") !== "off";
 let silenced = false; // Autoplay with sound was refused until the next tap.
 const EASE = "transform 300ms cubic-bezier(.22,.8,.24,1)";
 
@@ -341,7 +345,7 @@ let people: Person[] = [];
 let lock = false; // Only the host may scroll.
 let iAmHost = false;
 let ownName = store.get("name") ?? "";
-const myName = () => ownName || me || (desktop ? "PC" : "Phone");
+const myName = () => (signedIn !== false && me) || ownName || (desktop ? "PC" : "Phone");
 let toldName = "";
 function tellName() {
   if (!online || toldName === myName()) return;
@@ -412,6 +416,7 @@ function dial() {
   mine.onclose = () => {
     if (!session && hello !== undefined) {
       failure = "Can't reach the Flickroom server. Check your internet connection and try again.";
+      if (!isOpen()) say(failure, 4000);
       hello = undefined;
     }
     lost();
@@ -430,10 +435,20 @@ function receiveMessage(m: Reply) {
   }
   if (m.t === "error") {
     failure = m.text;
+    // An invite is accepted with the menu closed, where its error text is not visible.
+    if (!isOpen()) say(failure, 4000);
     hello = undefined;
     if (!known_room) session = null;
     if (!session) {
       lost();
+      if (previous) {
+        // The invite led nowhere, so go back to the room it was accepted in.
+        session = previous;
+        previous = null;
+        known_room = true;
+        retryAt = 0;
+        pause = 300;
+      }
       if (!current()) start();
     }
     menu();
@@ -449,7 +464,7 @@ function receiveMessage(m: Reply) {
     session = { ...session, code: m.room, owner: session?.owner || hello === null };
     hello = undefined;
     known_room = true;
-    store.set("room", JSON.stringify(session));
+    previous = null;
     // A swipe made while offline still counts if it was just now.
     unsent = unsent.filter((u) => performance.now() - u.at < 6000);
     for (const u of unsent) transmit(u.action);
@@ -460,7 +475,6 @@ function receiveMessage(m: Reply) {
   iAmHost = !!m.host;
   if (session && session.owner && session.lock !== lock) {
     session.lock = lock;
-    store.set("room", JSON.stringify(session));
   }
   tellName();
   menu();
@@ -499,6 +513,7 @@ function keepAlive() {
     if (quiet) socket.onclose?.(new CloseEvent("close"));
   } else if (now >= retryAt) dial();
 }
+let previous: Session | null = null; // The room to return to if an invite fails.
 function open(code: string | null) {
   if (session || hello !== undefined) return;
   failure = "";
@@ -510,12 +525,13 @@ function open(code: string | null) {
   dial();
 }
 function leave() {
+  previous = null;
   session = room = roomReel = null;
   people = [];
   lock = iAmHost = false;
   hello = undefined;
   unsent = [];
-  store.set("room", null);
+  if (socket?.readyState === WebSocket.OPEN) post({ t: "leave" });
   lost();
   if (!current()) start();
 }
@@ -561,6 +577,7 @@ drawer.innerHTML = `
   <section id="room"><h2>Your room</h2>
     <div class="code"></div>
     <button id="copy" class="primary"></button>
+    <button id="invite"></button>
     <p id="help"></p>
     <p class="state"></p>
     <ul id="people"></ul>
@@ -569,9 +586,9 @@ drawer.innerHTML = `
     <p id="rulenote"></p>
     <button id="leave" class="quiet">${icon(LogOut)}<span></span></button>
   </section>
-  <section><h2>Your name</h2><form id="name"><input aria-label="Your name" maxlength="30" autocomplete="off" spellcheck="false"><button>Save</button></form></section>
+  <section id="naming"><h2>Your name</h2><form id="name"><input aria-label="Your name" maxlength="30" autocomplete="off" spellcheck="false"><button>Save</button></form></section>
   <section><h2>Instagram</h2><p id="who"></p><button id="login">${icon(Instagram)}<span></span></button></section>
-  <section><h2>Sound</h2><button id="sound"></button></section>`;
+`;
 
 let drawn = "";
 function menu() {
@@ -597,16 +614,18 @@ function menu() {
         : `${count} watching`
       : "Reconnecting…";
     find("#help").textContent = online
-      ? "Friends type this code to join. Anyone can leave without ending the room."
+      ? "Friends type this code to join. The room is removed when everyone has left."
       : "Can't reach the server right now. Flickroom keeps trying.";
     find("#copy").innerHTML = icon(Copy) + (copied ? "Copied" : "Copy code");
     find("#leave span").textContent = "Leave room";
+    find("#invite").innerHTML = icon(Send) + "Invite on Instagram";
     find("#people").replaceChildren(
       ...people.map((p) => {
         const row = document.createElement("li");
         const face = Object.assign(document.createElement("i"), { textContent: Array.from(p.name)[0]?.toUpperCase() ?? "?" });
-        const name = Object.assign(document.createElement("span"), { textContent: p.name + (p.you ? " (you)" : "") });
+        const name = Object.assign(document.createElement("span"), { textContent: p.name });
         row.append(face, name);
+        if (p.you) row.append(Object.assign(document.createElement("em"), { textContent: "(you)" }));
         if (p.host) row.append(Object.assign(document.createElement("b"), { textContent: "Host" }));
         return row;
       }),
@@ -619,7 +638,9 @@ function menu() {
       ? "Everyone can still pause."
       : "Only the host can change this.";
   }
-  find<HTMLInputElement>("#name input").placeholder = me || (desktop ? "PC" : "Phone");
+  find<HTMLInputElement>("#name input").placeholder = desktop ? "PC" : "Phone";
+  // Signed in, the name is the Instagram name.
+  find("#naming").hidden = signedIn !== false && !!me;
   find("#who").textContent = signedIn
     ? "Signed in. Swiping plays Reels from your own feed."
     : "Sign in to swipe through your own feed.";
@@ -629,8 +650,6 @@ function menu() {
   const level = find<HTMLInputElement>("#volume input");
   level.value = String(sound ? volume : 0);
   level.style.setProperty("--level", level.value + "%");
-  find("#sound").innerHTML = sound ? icon(Volume2) + "On" : icon(VolumeX) + "Off";
-  find("#sound").setAttribute("aria-label", sound ? "Sound is on" : "Sound is off");
 }
 
 let shift = 0; // How far the menu is out, from 0 to 1.
@@ -690,7 +709,11 @@ find("#copy").onclick = async () => {
   }, 1800);
 };
 find("#mute").onclick = (e) => {
-  find("#sound").click();
+  sound = !sound;
+  silenced = false;
+  store.set("sound", sound ? "on" : "off");
+  menu();
+  drive();
   // After a mouse click the slider should close again when the pointer leaves.
   if (e.detail) (e.currentTarget as HTMLElement).blur();
 };
@@ -707,13 +730,6 @@ find("#volume input").oninput = (e) => {
 };
 // Keeps arrow keys for scrolling after the slider was used.
 find("#volume input").onchange = (e) => (e.target as HTMLElement).blur();
-find("#sound").onclick = () => {
-  sound = !sound;
-  silenced = false;
-  store.set("sound", sound ? "on" : "off");
-  menu();
-  drive();
-};
 find("#login").onclick = () => web("account");
 find("#together").onclick = () => slideMenu(1, true);
 scrim.onclick = () => slideMenu(0, true);
@@ -729,7 +745,7 @@ const desktop = isTauri() && !native && !/Android/.test(navigator.userAgent);
 let signedIn: boolean | undefined,
   place: Source["place"] = "reels",
   opening = "",
-  me = "",
+  me = store.get("me") ?? "",
   hungry = true,
   asking = false,
   fedAt = performance.now(),
@@ -755,8 +771,10 @@ function start() {
 function feed(data: Source | null) {
   if (!data) return;
   place = data.place;
-  if (data.me && data.me !== me) {
+  // A page loaded before signing out still knows the old name.
+  if (data.signedIn && data.me && data.me !== me) {
     me = data.me;
+    store.set("me", me);
     tellName();
     menu();
   }
@@ -768,14 +786,22 @@ function feed(data: Source | null) {
   deep = !!data.deep;
   if (data.tapped && !picking && mayScroll()) choose(data.tapped);
   picked(data.pick);
+  if (data.invite) join(data.invite);
+  // A chat that was still open from before must not get the invite. Wait for the list of chats.
+  if (inviteText && !data.deep) inviteReady = true;
+  if (data.drafted) drafted = true;
   if (data.signedIn !== signedIn) {
     const was = signedIn;
     signedIn = data.signedIn;
+    if (!signedIn) {
+      me = "";
+      store.set("me", null);
+    }
+    tellName();
     if (was !== undefined) {
       // The waiting Reels belong to the previous account.
       queue = [];
       known.clear();
-      me = "";
       layout();
       if (signedIn && tab === "account") web("home");
     }
@@ -832,6 +858,44 @@ function picked(result: Source["pick"]) {
     opening = `/reels/${picking.code}/`;
   }
 }
+const INVITES = "https://flickroom.rexlnico.de/j/";
+let inviteText = ""; // Waits to be filled into the chat the viewer opens.
+let inviteReady = false;
+let drafted = false;
+find("#invite").onclick = () => {
+  if (!session || needsSignIn("invite friends")) {
+    slideMenu(0, true);
+    return;
+  }
+  const text = "Watch Reels with me on Flickroom: " + INVITES + session.code;
+  web("messages");
+  inviteText = text;
+  inviteReady = drafted = false;
+};
+/** Leaves the current room, if any, and joins the one from an invite. */
+function join(code: string) {
+  if (tab !== "home") web("home");
+  if (session?.code === code) return;
+  const old = online ? session : null;
+  if (session || hello !== undefined) leave();
+  open(code);
+  previous = old;
+}
+const invited = find("#invited");
+let invitedTo = "";
+(window as Window & { flickInvite?: (code: string) => boolean }).flickInvite = (code) => {
+  if (session?.code === code.toUpperCase()) return true;
+  invitedTo = code.toUpperCase();
+  invited.querySelector("span")!.textContent = `Join room ${spaced(invitedTo)}?`;
+  invited.hidden = false;
+  web("home"); // Also closes the menu, comments and share sheet, which would cover the question.
+  return true;
+};
+find("#decline").onclick = () => (invited.hidden = true);
+find("#accept").onclick = () => {
+  invited.hidden = true;
+  join(invitedTo);
+};
 function pickFailed() {
   picking = null;
   opening = "/reels/";
@@ -862,6 +926,7 @@ function ask() {
     sheet: sharing?.code ?? "",
     pick: picking?.code ?? "",
     play: tab === "messages" && mayScroll(),
+    draft: tab === "messages" && inviteReady && !drafted ? inviteText : "",
     cmd: cmd ?? null,
     open: opening,
     width: innerWidth,
@@ -902,6 +967,7 @@ function web(to: Tab, path = "") {
   slideMenu(0, false);
   closeComments();
   endShare();
+  inviteText = "";
   if (tab !== "home") opening = path || PAGES[tab]();
   else if (was !== "home" && place !== "reels" && !picking) opening = "/reels/";
   drive();
@@ -1313,6 +1379,7 @@ addEventListener("resize", () => {
   if (tab !== "home" || sharing) ask();
 });
 find("#volume").hidden = !desktop;
+addEventListener("pagehide", leave); // On Linux the app sends this event itself when its window closes.
 menu();
 slideMenu(0, false);
 setInterval(() => {
@@ -1327,19 +1394,7 @@ setInterval(() => {
 setInterval(ask, 700);
 ask();
 if (isTauri()) {
-  let saved: Session | null = null;
-  try {
-    saved = JSON.parse(store.get("room") ?? "null") as Session | null;
-  } catch {
-    /* Start without a room. */
-  }
-  if (saved?.code?.length === 6) {
-    session = { code: saved.code, owner: saved.owner === true, lock: saved.lock === true };
-    known_room = true;
-    since = performance.now();
-    menu();
-    dial();
-  }
-  else if (!store.get("welcomed")) slideMenu(1, false);
+  store.set("room", null); // Earlier versions rejoined the last room. Closing the app now leaves it.
+  if (!store.get("welcomed")) slideMenu(1, false);
   store.set("welcomed", "1");
 }

@@ -2,10 +2,10 @@
 use axum::{
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
-        State,
+        Path, State,
     },
     http::{HeaderMap, StatusCode},
-    response::{IntoResponse, Response},
+    response::{Html, IntoResponse, Response},
     routing::get,
     Router,
 };
@@ -29,7 +29,8 @@ const ROOMS: usize = 5000;
 const CONNECTIONS: usize = 2000;
 /// Apps ping every 1.5 seconds, so this much silence means the device is gone.
 const SILENCE: Duration = Duration::from_secs(20);
-const KEEP_EMPTY: Duration = Duration::from_secs(12 * 3600);
+/// Someone who only lost the connection, or switched apps to send the code, finds the room again.
+const KEEP_EMPTY: Duration = Duration::from_secs(120);
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Reel {
@@ -103,6 +104,8 @@ enum Ask {
     Show { reel: Reel, ms: u64 },
     Play { code: String, on: bool, ms: u64 },
     Ping { c: f64 },
+    /// The viewer left or closed the app.
+    Leave,
 }
 
 struct Member {
@@ -215,14 +218,23 @@ struct Seat {
     app: Arc<App>,
     room: String,
     id: u64,
+    /// Left on purpose, so an empty room can go at once.
+    left: bool,
 }
 impl Drop for Seat {
     fn drop(&mut self) {
         let now = self.app.now();
-        if let Some(room) = self.app.rooms.lock().unwrap().get_mut(&self.room) {
-            if room.members.remove(&self.id).is_some() {
-                room.tell(&self.room, now);
-            }
+        let mut rooms = self.app.rooms.lock().unwrap();
+        let Some(room) = rooms.get_mut(&self.room) else {
+            return;
+        };
+        if room.members.remove(&self.id).is_none() {
+            return;
+        }
+        if self.left && room.members.is_empty() {
+            rooms.remove(&self.room);
+        } else {
+            room.tell(&self.room, now);
         }
     }
 }
@@ -286,6 +298,7 @@ fn enter(app: &Arc<App>, hello: Hello, tx: &mpsc::Sender<String>) -> Result<Seat
         app: app.clone(),
         room: code,
         id,
+        left: false,
     })
 }
 
@@ -311,7 +324,13 @@ async fn serve(socket: WebSocket, app: Arc<App>) {
         let Ok(Some(Ok(message))) = message else { break };
         let text = match message {
             Message::Text(text) => text,
-            Message::Close(_) => break,
+            // 1001 is what a browser view sends when its page is closed.
+            Message::Close(why) => {
+                if let Some(seat) = &mut seat {
+                    seat.left = why.is_some_and(|w| w.code == 1001);
+                }
+                break;
+            }
             _ => continue,
         };
         if window.elapsed() > Duration::from_secs(1) {
@@ -330,6 +349,12 @@ async fn serve(socket: WebSocket, app: Arc<App>) {
                 let pong = serde_json::json!({ "t": "pong", "c": c, "s": now });
                 let _ = tx.try_send(pong.to_string());
                 continue;
+            }
+            Ask::Leave => {
+                if let Some(seat) = &mut seat {
+                    seat.left = true;
+                }
+                break;
             }
             Ask::Create { id, name } => Hello {
                 device: id,
@@ -415,6 +440,25 @@ async fn upgrade(State(app): State<Arc<App>>, headers: HeaderMap, ws: WebSocketU
         })
 }
 
+/// The page behind an invite link.
+async fn invite(Path(code): Path<String>) -> Response {
+    let Some(code) = clean(&code) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let page = include_str!("invite.html")
+        .replace("{{CODE}}", &code)
+        .replace("{{SPACED}}", &format!("{} {}", &code[..3], &code[3..]));
+    let rules = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'";
+    (
+        [
+            ("content-security-policy", rules),
+            ("referrer-policy", "no-referrer"),
+        ],
+        Html(page),
+    )
+        .into_response()
+}
+
 #[tokio::main]
 async fn main() {
     let port = std::env::var("PORT").unwrap_or_else(|_| "8787".into());
@@ -426,7 +470,7 @@ async fn main() {
     let sweep = app.clone();
     tokio::spawn(async move {
         loop {
-            sleep(Duration::from_secs(600)).await;
+            sleep(Duration::from_secs(15)).await;
             let mut rooms = sweep.rooms.lock().unwrap();
             rooms.retain(|_, r| !r.members.is_empty() || r.used.elapsed() < KEEP_EMPTY);
         }
@@ -434,6 +478,7 @@ async fn main() {
     let routes = Router::new()
         .route("/", get(|| async { "Flickroom server is running." }))
         .route("/ws", get(upgrade))
+        .route("/j/{code}", get(invite))
         .with_state(app);
     let host = std::env::var("HOST").unwrap_or_else(|_| "0.0.0.0".into());
     let listener = match tokio::net::TcpListener::bind(format!("{host}:{port}")).await {
