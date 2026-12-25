@@ -17,6 +17,7 @@ import androidx.core.view.WindowInsetsCompat
 
 class MainActivity : TauriActivity() {
   private var instagram: InstagramPanel? = null
+  private var updater: Updater? = null
   private var app: WebView? = null
   private val network = object : ConnectivityManager.NetworkCallback() {
     // Android tells apps about Wi-Fi and mobile data changes only through this callback.
@@ -30,6 +31,7 @@ class MainActivity : TauriActivity() {
     app = webView
     webView.setBackgroundColor(Color.BLACK)
     webView.overScrollMode = View.OVER_SCROLL_NEVER
+    updater = Updater(this, webView)
     instagram = InstagramPanel(webView, findViewById<FrameLayout>(android.R.id.content))
   }
 
@@ -71,10 +73,11 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onPause() { instagram?.pause(); super.onPause() }
-  override fun onResume() { super.onResume(); instagram?.resume() }
+  override fun onResume() { super.onResume(); instagram?.resume(); updater?.resume() }
   override fun onDestroy() {
     runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(network) }
     instagram?.destroy()
+    updater?.destroy()
     super.onDestroy()
   }
 }

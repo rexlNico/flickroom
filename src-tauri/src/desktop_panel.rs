@@ -19,6 +19,7 @@ const BROWSER: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProte
 #[derive(Default)]
 pub struct Panel {
     bounds: Option<[i32; 4]>,
+    asleep: bool,
 }
 
 #[derive(Default, Deserialize)]
@@ -26,6 +27,7 @@ pub struct Panel {
 pub struct Request {
     show: bool,
     more: bool,
+    busy: bool,
     sheet: String,
     pick: String,
     play: bool,
@@ -78,9 +80,20 @@ impl Panel {
                     .on_new_window(|_, _| NewWindowResponse::Deny)
                     .on_download(|_, _| false);
                 self.bounds = Some(bounds);
-                main.window().add_child(builder, position, size)?
+                self.asleep = false;
+                let view = main.window().add_child(builder, position, size)?;
+                #[cfg(target_os = "linux")]
+                crate::web_process::reload_after_crash(&view)?;
+                view
             }
         };
+        // On Linux the page costs processor time even beside the window, so it sleeps while enough
+        // Reels are waiting. It still answers scripts.
+        let asleep = cfg!(target_os = "linux") && !req.show && !req.busy && req.open.is_empty();
+        if self.asleep != asleep {
+            if asleep { view.hide() } else { view.show() }?;
+            self.asleep = asleep;
+        }
         if self.bounds != Some(bounds) {
             view.set_bounds(Rect {
                 position: position.into(),

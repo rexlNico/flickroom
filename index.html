@@ -15,8 +15,14 @@
     <button id="grab" aria-label="Open menu"></button>
     <div id="scrim"></div>
     <aside id="drawer" aria-label="Menu" inert></aside>
-    <div id="top"><h1>Reels</h1><button id="together" aria-label="Watch together"></button></div>
+    <div id="top"><h1>Reels</h1><div id="tools">
+        <div id="volume" hidden><input type="range" min="0" max="100" aria-label="Volume" /><button id="mute"></button></div>
+        <button id="together" aria-label="Watch together"></button>
+      </div></div>
     <nav id="nav" aria-label="Instagram"></nav>
+    <div id="update" role="status" hidden>
+      <span></span><button id="later">Later</button><button id="install" class="primary">Update</button>
+    </div>
     <div id="shade"></div>
     <div id="sending" role="status" aria-label="Opening Instagram's share menu">
       <i></i><i></i><i></i><i></i><i></i><i></i>

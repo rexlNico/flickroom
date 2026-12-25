@@ -3,6 +3,7 @@
     "active": true,
     "targets": [
       "deb",
+      "rpm",
       "appimage"
     ],
     "category": "Video",
@@ -16,8 +17,21 @@
           "gstreamer1.0-libav"
         ]
       },
+      "rpm": {
+        "depends": [
+          "webkit2gtk4.1", "gtk3",
+          "gstreamer1-plugins-base",
+          "gstreamer1-plugins-good",
+          "gstreamer1-plugins-bad-free",
+          "gstreamer1-plugin-openh264", "openh264"
+        ]
+      },
       "appimage": {
-        "bundleMediaFramework": true
+        "bundleMediaFramework": true,
+        "files": {
+          "/usr/share/flickroom/NotoColorEmoji.ttf": "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+          "/usr/share/doc/flickroom/NotoColorEmoji-LICENSE.txt": "/usr/share/doc/fonts-noto-color-emoji/copyright"
+        }
       }
     }
   }

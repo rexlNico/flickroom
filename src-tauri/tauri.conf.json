@@ -1,6 +1,6 @@
 {
   "productName": "Flickroom",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "identifier": "app.flickroom.watch",
   "build": {
     "beforeBuildCommand": "npm run build",
@@ -22,5 +22,21 @@
       "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost 'self' wss://flickroom.rexlnico.de; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://*.cdninstagram.com https://*.fbcdn.net; media-src https://*.cdninstagram.com https://*.fbcdn.net"
     }
   },
-  "bundle": { "icon": ["icons/icon.png", "icons/icon.ico"] }
+  "bundle": {
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.ico"
+    ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDMzRjBEQTg4Qjg1MTM0OTEKUldTUk5GRzRpTnJ3TXovRFFQa2RsbXJmYVJIOHpXQTUzemFOWTJITXZ3eHA5eWY1KzAyUGRkN2wK",
+      "endpoints": [
+        "https://github.com/rexlNico/flickroom/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
 }

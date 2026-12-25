@@ -15,7 +15,7 @@ To update it, copy `server/` to that folder and run `docker compose up -d --buil
 3. Choose **Sign in** in that menu to use your own feed. Without it you get Instagram's logged-out Reels.
 4. One person chooses **Start a room**. The others type the 6-character code.
 
-Swipe up for your next Reel, swipe down to go back, tap to pause for everyone, double tap to like. On Windows use the wheel, arrow keys and Space. Everyone rejoins by themselves after a dropout or when reopening the app.
+Swipe up for your next Reel, swipe down to go back, tap to pause for everyone, double tap to like. On a computer use the wheel, arrow keys and Space, and point at the speaker icon at the top for the volume. Everyone rejoins by themselves after a dropout or when reopening the app.
 
 ## How it works
 
@@ -37,7 +37,7 @@ Swipe up for your next Reel, swipe down to go back, tap to pause for everyone, d
 
 ## Linux
 
-On Ubuntu 22.04 or newer and Debian 12 or newer, run `sudo apt install ./Flickroom.deb`. On other 64-bit PCs, run `chmod +x Flickroom.AppImage` and open it. The AppImage may need FUSE 2.
+On Ubuntu 22.04 or newer and Debian 12 or newer, run `sudo apt install ./Flickroom.deb`. On Fedora 44 or newer, run `sudo dnf install ./Flickroom.rpm`. On other 64-bit PCs, run `chmod +x Flickroom.AppImage` and open it. The AppImage may need FUSE 2. It includes Noto Color Emoji under the SIL Open Font License.
 
 ## Release
 
@@ -50,6 +50,8 @@ git push origin v0.3.0
 
 The tag sets the version, and it must be higher than the last one for Android to accept the update. Starting the **Release** workflow by hand builds the apps without publishing.
 
+The installed apps look for a newer release after starting and every 6 hours, and offer to install it. Desktop updates must be signed with the update key, whose public half is in `src-tauri/tauri.conf.json`. Its private half is in the secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Without it, installed desktop apps cannot be updated.
+
 The Android key is in the repository secrets `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD`. Keep a backup of the key: without it, phones refuse updates to installed copies. Release builds use a different key than local debug builds, so switching between them needs an uninstall.
 
 ## Build
@@ -61,7 +63,7 @@ npm ci
 cargo build --release --manifest-path server/Cargo.toml
 node --test tests/server.test.mjs
 cargo test --manifest-path src-tauri/Cargo.toml --lib
-node node_modules/@tauri-apps/cli/tauri.js build --no-bundle
+node node_modules/@tauri-apps/cli/tauri.js build
 node node_modules/@tauri-apps/cli/tauri.js android build --debug --apk --target aarch64 x86_64
 ```
 

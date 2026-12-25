@@ -1,6 +1,6 @@
 import "@fontsource-variable/manrope";
 import "./style.css";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import {
   createElement,
   Copy,
@@ -12,6 +12,7 @@ import {
   Play,
   Send,
   UserPlus,
+  Volume1,
   Users,
   Volume2,
   VolumeX,
@@ -78,6 +79,8 @@ let history: Reel[] = [];
 let pos = -1;
 let clock = { playing: true, ms: 0, at: performance.now() };
 let sound = store.get("sound") !== "off";
+const savedVolume = Number(store.get("volume") ?? 100);
+let volume = savedVolume >= 1 && savedVolume <= 100 ? savedVolume : 100; // Computers only. Phones have buttons.
 let silenced = false; // Autoplay with sound was refused until the next tap.
 const EASE = "transform 300ms cubic-bezier(.22,.8,.24,1)";
 
@@ -191,6 +194,9 @@ function drive() {
   }
   const muted = !sound || silenced;
   if (v.muted !== muted) v.muted = muted;
+  // Hearing is not linear, so the lower half of the slider needs finer steps.
+  const loud = desktop ? (volume / 100) ** 2 : 1;
+  if (Math.abs(v.volume - loud) > 0.001) v.volume = loud;
   const waiting = v.readyState < 3 || v.seeking;
   if (!waiting) s.waitAt = 0;
   else s.waitAt ||= now;
@@ -570,7 +576,7 @@ drawer.innerHTML = `
 let drawn = "";
 function menu() {
   // Runs on every server message, so do nothing unless something changed.
-  const now = JSON.stringify([session, online, count, failure, hello === undefined, copied, signedIn, sound, people, lock, iAmHost, me]);
+  const now = JSON.stringify([session, online, count, failure, hello === undefined, copied, signedIn, sound, people, lock, iAmHost, me, volume]);
   if (now === drawn) return;
   drawn = now;
   find("#together span").textContent = session ? (online ? String(count) : "…") : "";
@@ -618,6 +624,11 @@ function menu() {
     ? "Signed in. Swiping plays Reels from your own feed."
     : "Sign in to swipe through your own feed.";
   find("#login span").textContent = signedIn ? "Open Instagram" : "Sign in";
+  find("#mute").innerHTML = icon(!sound ? VolumeX : volume < 50 ? Volume1 : Volume2);
+  find("#mute").setAttribute("aria-label", sound ? "Mute" : "Unmute");
+  const level = find<HTMLInputElement>("#volume input");
+  level.value = String(sound ? volume : 0);
+  level.style.setProperty("--level", level.value + "%");
   find("#sound").innerHTML = sound ? icon(Volume2) + "On" : icon(VolumeX) + "Off";
   find("#sound").setAttribute("aria-label", sound ? "Sound is on" : "Sound is off");
 }
@@ -678,6 +689,24 @@ find("#copy").onclick = async () => {
     menu();
   }, 1800);
 };
+find("#mute").onclick = (e) => {
+  find("#sound").click();
+  // After a mouse click the slider should close again when the pointer leaves.
+  if (e.detail) (e.currentTarget as HTMLElement).blur();
+};
+find("#volume input").oninput = (e) => {
+  const level = Number((e.target as HTMLInputElement).value);
+  sound = level > 0;
+  // Muting by dragging to zero keeps the last level for unmuting.
+  if (level > 0) volume = level;
+  silenced = false;
+  store.set("sound", sound ? "on" : "off");
+  store.set("volume", String(volume));
+  menu();
+  drive();
+};
+// Keeps arrow keys for scrolling after the slider was used.
+find("#volume input").onchange = (e) => (e.target as HTMLElement).blur();
 find("#sound").onclick = () => {
   sound = !sound;
   silenced = false;
@@ -1194,6 +1223,70 @@ addEventListener("contextmenu", (e) => {
   return true;
 };
 
+/* ---------- Updates ---------- */
+
+type Update = {
+  state: "available" | "current" | "downloading" | "installing" | "ready" | "failed";
+  version?: string;
+  percent?: number;
+  step?: "check" | "install";
+};
+const updater = (window as Window & { FlickUpdate?: Port }).FlickUpdate;
+const card = find("#update"),
+  installButton = find<HTMLButtonElement>("#install"),
+  laterButton = find<HTMLButtonElement>("#later");
+let stage: Update["state"] = "current";
+let nextVersion = "",
+  snoozed = "";
+function updated(u: Update) {
+  if (u.version) nextVersion = u.version;
+  // A failed check is not worth interrupting anyone for. It runs again later.
+  if (u.state === "current" || (u.state === "failed" && u.step === "check")) return;
+  if (u.state === "available" && snoozed === nextVersion) return;
+  const working = u.state === "downloading" || u.state === "installing";
+  stage = u.state;
+  card.hidden = false;
+  card.querySelector("span")!.textContent = {
+    available: `Flickroom ${nextVersion} is available`,
+    downloading: `Downloading… ${u.percent ?? 0}%`,
+    installing: "Follow the steps on the screen",
+    ready: "Restart to finish the update",
+    failed: "The update did not work. Check your connection.",
+    current: "",
+  }[u.state];
+  installButton.hidden = working;
+  installButton.textContent = u.state === "ready" ? "Restart" : u.state === "failed" ? "Try again" : "Update";
+  laterButton.hidden = u.state === "downloading";
+}
+function askUpdater(what: "check" | "install") {
+  if (updater) updater.postMessage(what);
+  else if (desktop) {
+    const progress = new Channel<Update>();
+    progress.onmessage = updated;
+    invoke<Update>("update_" + what, what === "install" ? { progress } : {}).then(updated, (e) => {
+      console.error("update", e);
+      updated({ state: "failed", step: what });
+    });
+  }
+}
+if (updater) updater.onmessage = (e) => updated(JSON.parse(e.data) as Update);
+installButton.onclick = () => {
+  if (stage === "ready") {
+    void invoke("update_restart");
+    return;
+  }
+  updated({ state: "downloading", percent: 0 });
+  askUpdater("install");
+};
+laterButton.onclick = () => {
+  snoozed = nextVersion;
+  card.hidden = true;
+};
+setTimeout(() => askUpdater("check"), 6000);
+setInterval(() => {
+  if (card.hidden) askUpdater("check");
+}, 6 * 3600 * 1000);
+
 /* ---------- Start ---------- */
 
 const wake = () => {
@@ -1219,6 +1312,7 @@ addEventListener("resize", () => {
   layout();
   if (tab !== "home" || sharing) ask();
 });
+find("#volume").hidden = !desktop;
 menu();
 slideMenu(0, false);
 setInterval(() => {

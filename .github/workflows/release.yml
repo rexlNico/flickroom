@@ -65,13 +65,19 @@ jobs:
         with:
           workspaces: src-tauri
       - run: npm ci
-      - run: echo "{\"version\":\"$VERSION\"}" > version.json
-      - run: node node_modules/@tauri-apps/cli/tauri.js build --no-bundle --config version.json
-      - run: cp src-tauri/target/release/flickroom.exe Flickroom-windows.exe
+      - run: echo "{\"version\":\"$VERSION\",\"bundle\":{\"createUpdaterArtifacts\":true}}" > version.json
+      - name: Build the installer
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          node node_modules/@tauri-apps/cli/tauri.js build --config version.json
+          cp src-tauri/target/release/bundle/nsis/*-setup.exe Flickroom-windows-setup.exe
+          cp src-tauri/target/release/bundle/nsis/*-setup.exe.sig Flickroom-windows-setup.exe.sig
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows
-          path: Flickroom-windows.exe
+          path: Flickroom-windows-setup.exe*
           if-no-files-found: error
 
   linux:
@@ -86,11 +92,15 @@ jobs:
       - name: Build the packages in an older Ubuntu, so they run on more systems
         env:
           VERSION: ${{ needs.check.outputs.version }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           mkdir out
-          docker run --rm -e VERSION -v "$PWD:/src:ro" -v "$PWD/out:/out" flickroom-linux bash /src/linux/build.sh
-          mv out/Flickroom.deb Flickroom-linux.deb
-          mv out/Flickroom.AppImage Flickroom-linux.AppImage
+          docker run --rm -e VERSION -e TAURI_SIGNING_PRIVATE_KEY -e TAURI_SIGNING_PRIVATE_KEY_PASSWORD -v "$PWD:/src:ro" -v "$PWD/out:/out" flickroom-linux bash /src/linux/build.sh
+          for f in deb rpm AppImage; do
+            mv out/Flickroom.$f Flickroom-linux.$f
+            mv out/Flickroom.$f.sig Flickroom-linux.$f.sig
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux
@@ -162,6 +172,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: apps
@@ -171,14 +184,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          node .github/update-files.mjs apps "${GITHUB_REF_NAME#v}" "https://github.com/$GH_REPO/releases/download/$GITHUB_REF_NAME"
           cd apps
+          rm Flickroom-*.sig
           sha256sum Flickroom-* > SHA256SUMS.txt
           cat > ../notes.md <<'EOF'
           | System | File |
           |---|---|
           | Android 7 or newer | `Flickroom-android.apk` |
-          | Windows 10 or 11 | `Flickroom-windows.exe` |
+          | Windows 10 or 11 | `Flickroom-windows-setup.exe` |
+          | Fedora 44 or newer | `Flickroom-linux.rpm` |
           | Ubuntu 22.04+, Debian 12+ | `Flickroom-linux.deb` |
           | Other 64-bit Linux | `Flickroom-linux.AppImage` |
+
+          The app offers later versions by itself. `latest.json` and `android.json` are for that.
           EOF
           gh release create "$GITHUB_REF_NAME" * --verify-tag --title "Flickroom $GITHUB_REF_NAME" --notes-file ../notes.md --generate-notes
