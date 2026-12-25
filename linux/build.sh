@@ -8,6 +8,7 @@ mkdir -p /app/src-tauri/gen/android/app/src/main/assets
 cp /src/src-tauri/gen/android/app/src/main/assets/instagram-source.js /app/src-tauri/gen/android/app/src/main/assets/
 cd /app
 npm ci --no-audit --no-fund
-node node_modules/@tauri-apps/cli/tauri.js build
+echo "{\"version\":\"${VERSION:-$(node -p 'require("./src-tauri/tauri.conf.json").version')}\"}" > version.json
+node node_modules/@tauri-apps/cli/tauri.js build --config version.json
 cp src-tauri/target/release/bundle/deb/*.deb /out/Flickroom.deb
 cp src-tauri/target/release/bundle/appimage/*.AppImage /out/Flickroom.AppImage

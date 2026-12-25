@@ -39,6 +39,19 @@ Swipe up for your next Reel, swipe down to go back, tap to pause for everyone, d
 
 On Ubuntu 22.04 or newer and Debian 12 or newer, run `sudo apt install ./Flickroom.deb`. On other 64-bit PCs, run `chmod +x Flickroom.AppImage` and open it. The AppImage may need FUSE 2.
 
+## Release
+
+Push a version tag. GitHub Actions then tests the project, builds all apps and publishes them as a release:
+
+```sh
+git tag v0.3.0
+git push origin v0.3.0
+```
+
+The tag sets the version, and it must be higher than the last one for Android to accept the update. Starting the **Release** workflow by hand builds the apps without publishing.
+
+The Android key is in the repository secrets `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD`. Keep a backup of the key: without it, phones refuse updates to installed copies. Release builds use a different key than local debug builds, so switching between them needs an uninstall.
+
 ## Build
 
 Needs Node 22.17+, Rust 1.94.1+ and the Tauri prerequisites. For Android set `JAVA_HOME` to JDK 21, `ANDROID_HOME` to an SDK with platform 37 and `NDK_HOME` to NDK r27d.

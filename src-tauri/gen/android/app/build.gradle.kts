@@ -25,6 +25,16 @@ android {
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
     }
+    // The release key lives outside the project. Without it, release builds stay unsigned.
+    val keystore = System.getenv("FLICKROOM_KEYSTORE")
+    signingConfigs {
+        if (keystore != null) create("flickroom") {
+            storeFile = file(keystore)
+            storePassword = System.getenv("FLICKROOM_KEYSTORE_PASSWORD")
+            keyAlias = "flickroom"
+            keyPassword = System.getenv("FLICKROOM_KEYSTORE_PASSWORD")
+        }
+    }
     buildTypes {
         getByName("debug") {
             manifestPlaceholders["usesCleartextTraffic"] = "true"
@@ -39,6 +49,7 @@ android {
             }
         }
         getByName("release") {
+            signingConfig = signingConfigs.findByName("flickroom")
             optimization {
                enable = true
             }

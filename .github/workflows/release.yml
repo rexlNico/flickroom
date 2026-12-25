@@ -1,0 +1,176 @@
+# Pushing a tag such as v0.2.0 builds every app and publishes a release.
+# Starting it by hand only builds. The apps are then attached to the workflow run.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: version
+        name: Read the version from the tag
+        run: |
+          version=$(jq -r .version src-tauri/tauri.conf.json)
+          if [ "$GITHUB_REF_TYPE" = tag ]; then version=${GITHUB_REF_NAME#v}; fi
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Use a tag like v1.2.3"; exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: server
+      - run: npm ci
+      - run: npm run build
+      - run: cargo build --release --locked --manifest-path server/Cargo.toml
+      - run: node --test tests/server.test.mjs
+
+  windows:
+    needs: check
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: echo "{\"version\":\"$VERSION\"}" > version.json
+      - run: node node_modules/@tauri-apps/cli/tauri.js build --no-bundle --config version.json
+      - run: cp src-tauri/target/release/flickroom.exe Flickroom-windows.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: Flickroom-windows.exe
+          if-no-files-found: error
+
+  linux:
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build -t flickroom-linux linux
+      - name: Build the packages in an older Ubuntu, so they run on more systems
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          mkdir out
+          docker run --rm -e VERSION -v "$PWD:/src:ro" -v "$PWD/out:/out" flickroom-linux bash /src/linux/build.sh
+          mv out/Flickroom.deb Flickroom-linux.deb
+          mv out/Flickroom.AppImage Flickroom-linux.AppImage
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux
+          path: Flickroom-linux.*
+          if-no-files-found: error
+
+  android:
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      NDK: 27.3.13750724
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: rustup target add aarch64-linux-android x86_64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+      - name: Install the Android NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK" > /dev/null || true
+          test -d "$ANDROID_HOME/ndk/$NDK"
+      - run: npm ci
+      - run: echo "{\"version\":\"$VERSION\"}" > version.json
+      - name: Build and sign
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          FLICKROOM_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$FLICKROOM_KEYSTORE_PASSWORD" ]; then
+            echo "::error::The Android signing secrets are missing"; exit 1
+          fi
+          export FLICKROOM_KEYSTORE="$RUNNER_TEMP/release.jks" NDK_HOME="$ANDROID_HOME/ndk/$NDK"
+          trap 'rm -f "$FLICKROOM_KEYSTORE"' EXIT
+          base64 -d <<< "$KEYSTORE_BASE64" > "$FLICKROOM_KEYSTORE"
+          node node_modules/@tauri-apps/cli/tauri.js android build --apk --target aarch64 x86_64 --config version.json
+          cp src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk Flickroom-android.apk
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs Flickroom-android.apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android
+          path: Flickroom-android.apk
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [windows, linux, android]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: apps
+          merge-multiple: true
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd apps
+          sha256sum Flickroom-* > SHA256SUMS.txt
+          cat > ../notes.md <<'EOF'
+          | System | File |
+          |---|---|
+          | Android 7 or newer | `Flickroom-android.apk` |
+          | Windows 10 or 11 | `Flickroom-windows.exe` |
+          | Ubuntu 22.04+, Debian 12+ | `Flickroom-linux.deb` |
+          | Other 64-bit Linux | `Flickroom-linux.AppImage` |
+          EOF
+          gh release create "$GITHUB_REF_NAME" * --verify-tag --title "Flickroom $GITHUB_REF_NAME" --notes-file ../notes.md --generate-notes
