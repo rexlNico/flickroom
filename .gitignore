@@ -1,0 +1,38 @@
+node_modules
+dist
+.tools
+src-tauri/target
+src-tauri/gen/schemas
+*.log
+
+# Rust build output
+target/
+
+# Built apps
+/Flickroom.*
+*.apk
+*.aab
+*.exe
+*.deb
+*.AppImage
+
+# Android build output and local settings
+src-tauri/gen/android/build/
+src-tauri/gen/android/app/build/
+src-tauri/gen/android/buildSrc/build/
+.gradle/
+jniLibs/
+local.properties
+
+# Signing keys and secrets
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+key.properties
+keystore.properties
+.env
+.env.*
+!.env.example

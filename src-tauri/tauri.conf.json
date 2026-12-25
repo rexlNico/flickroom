@@ -1,0 +1,26 @@
+{
+  "productName": "Flickroom",
+  "version": "0.1.0",
+  "identifier": "app.flickroom.watch",
+  "build": {
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist",
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:5173"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Flickroom",
+        "width": 440,
+        "height": 820,
+        "minWidth": 340,
+        "minHeight": 540
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost 'self' wss://flickroom.rexlnico.de; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://*.cdninstagram.com https://*.fbcdn.net; media-src https://*.cdninstagram.com https://*.fbcdn.net"
+    }
+  },
+  "bundle": { "icon": ["icons/icon.png", "icons/icon.ico"] }
+}

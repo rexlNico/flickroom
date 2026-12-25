@@ -1,0 +1,27 @@
+name: flickroom
+services:
+  server:
+    build: .
+    image: flickroom-server
+    container_name: flickroom-server
+    init: true
+    restart: unless-stopped
+    environment:
+      VIRTUAL_HOST: flickroom.rexlnico.de
+      VIRTUAL_PORT: "8787"
+      LETSENCRYPT_HOST: flickroom.rexlnico.de
+    networks: [proxy]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    cpus: 1
+    pids_limit: 64
+    logging:
+      options:
+        max-size: 5m
+        max-file: "2"
+
+networks:
+  proxy:
+    external: true

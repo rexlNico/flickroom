@@ -1,0 +1,5 @@
+{
+  "identifier": "default",
+  "webviews": ["main"],
+  "permissions": ["core:default"]
+}
